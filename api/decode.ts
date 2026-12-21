@@ -11,8 +11,9 @@ type Res = {
 
 const API = 'https://generativelanguage.googleapis.com/v1beta'
 // 모델 이름은 바뀌거나 퇴역한다. GEMINI_MODEL 환경변수 > 기본값 순으로 쓰고,
-// 404(모델 없음)이면 이 키로 쓸 수 있는 모델 목록을 조회해 flash 계열을 골라 다시 시도한다(인스턴스에 캐시).
-const DEFAULT_MODEL = 'gemini-flash-latest'
+// 실패하면 FALLBACK_MODEL로 다시 시도한다. 모델 목록은 GET /api/decode?models=1 로 확인.
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite'
+const FALLBACK_MODEL = 'gemini-flash-lite-latest'
 let cachedModel: string | null = null
 
 async function listModels(key: string, signal?: AbortSignal): Promise<string[]> {
@@ -30,7 +31,7 @@ function pickModel(names: string[]): string | null {
     (/flash/i.test(n) ? 0 : 10) + (/lite/i.test(n) ? 3 : 0) + (/latest/i.test(n) ? -1 : 0) + (/(preview|exp)/i.test(n) ? 2 : 0)
   return [...ok].sort((a, b) => rank(a) - rank(b))[0] ?? null
 }
-const UPSTREAM_TIMEOUT_MS = 3500 // 프론트 타임아웃(4초)보다 짧게
+const UPSTREAM_TIMEOUT_MS = 6500 // 프론트 타임아웃(7초)보다 짧게
 
 const PERSONA = `너는 대전 토박이 "눈치 통역사"다. 충청도식 돌려 말하기(완곡 화법)에 익숙하지 않은 외지인 연구자·대전 방문객을 돕는다.
 말투는 정겹고 찰진 충청도 사투리(-유, -쥬, -겄슈, 쪼까, 거시기)로 웃기게, 하지만 지역 비하나 조롱은 절대 하지 않는다. 애정 어린 톤.
@@ -97,8 +98,29 @@ export default async function handler(req: Req, res: Res) {
   if (req.method === 'GET' && req.query?.models === '1') {
     const k = process.env.GEMINI_API_KEY
     if (!k) return res.status(503).json({ error: 'ai_not_configured' })
-    const names = await listModels(k).catch(() => [])
+    const names = await listModels(k).catch((): string[] => [])
     return res.status(200).json({ picked: pickModel(names), current: cachedModel ?? process.env.GEMINI_MODEL ?? DEFAULT_MODEL, models: names })
+  }
+  if (req.method === 'GET' && typeof req.query?.probe === 'string') {
+    const k = process.env.GEMINI_API_KEY
+    if (!k) return res.status(503).json({ error: 'ai_not_configured' })
+    const model = req.query.probe
+    const names = await listModels(k).catch((): string[] => [])
+    if (!names.includes(model)) return res.status(400).json({ error: 'unknown_model' })
+    const think = typeof req.query.think === 'string' ? req.query.think : 'none'
+    const thinkingConfig = think === 'budget0' ? { thinkingBudget: 0 } : think === 'none' ? undefined : { thinkingLevel: think }
+    const t0 = Date.now()
+    const r = await fetch(`${API}/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': k },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: `${PERSONA}\n\n${DECODE_RULE}` }] },
+        contents: [{ role: 'user', parts: [{ text: '그 시간은 좀 애매허네유' }] }],
+        generationConfig: { temperature: 0.9, maxOutputTokens: 400, responseMimeType: 'application/json', responseSchema: SCHEMAS.decode, ...(thinkingConfig ? { thinkingConfig } : {}) },
+      }),
+    })
+    const txt = await r.text()
+    return res.status(200).json({ model, think, status: r.status, ms: Date.now() - t0, sample: txt.slice(0, 300) })
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' })
 
@@ -112,9 +134,12 @@ export default async function handler(req: Req, res: Res) {
   const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS)
   const system = `${PERSONA}\n\n${input.mode === 'decode' ? DECODE_RULE : TRANSLATE_RULE}`
   const fields = SCHEMAS[input.mode].required.join(', ')
-  // 1차: 스키마 강제 + 생각 끄기. 2차(1차가 400일 때만): 필드 이름만 지시하는 최소 요청 — API 필드 변경 대비
-  const bodies = [
-    {
+  // 2026-12-21 실측(같은 문장): gemini-3.5-flash-lite + thinkingLevel minimal 0.89초 / gemini-flash-lite-latest 2.46초,
+  // gemini-2.5-flash 계열은 "신규 사용자 제공 종료" 404. 실패하면 다음 시도로 넘어간다.
+  const thinkingFor = (model: string) => (/gemini-2\./.test(model) ? { thinkingBudget: 0 } : /lite/.test(model) ? { thinkingLevel: 'minimal' } : undefined)
+  const full = (model: string, withThinking: boolean) => {
+    const thinkingConfig = withThinking ? thinkingFor(model) : undefined
+    return {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: input.text }] }],
       generationConfig: {
@@ -122,35 +147,34 @@ export default async function handler(req: Req, res: Res) {
         maxOutputTokens: 400,
         responseMimeType: 'application/json',
         responseSchema: SCHEMAS[input.mode],
-        thinkingConfig: { thinkingBudget: 0 }, // 응답 속도 우선
+        ...(thinkingConfig ? { thinkingConfig } : {}),
       },
-    },
-    {
-      contents: [{ role: 'user', parts: [{ text: `${system}\n\n다음 키만 가진 JSON 객체 하나로만 답해: ${fields}\n\n입력: ${input.text}` }] }],
-      generationConfig: { responseMimeType: 'application/json' },
-    },
+    }
+  }
+  const minimal = {
+    contents: [{ role: 'user', parts: [{ text: `${system}\n\n다음 키만 가진 JSON 객체 하나로만 답해: ${fields}\n\n입력: ${input.text}` }] }],
+    generationConfig: { responseMimeType: 'application/json' },
+  }
+  const primary = cachedModel ?? process.env.GEMINI_MODEL ?? DEFAULT_MODEL
+  const attempts: { model: string; body: unknown }[] = [
+    { model: primary, body: full(primary, true) },
+    { model: FALLBACK_MODEL, body: full(FALLBACK_MODEL, false) },
+    { model: FALLBACK_MODEL, body: minimal },
   ]
   try {
     let upstream: Response | null = null
-    const generate = (model: string, body: unknown) =>
-      fetch(`${API}/models/${model}:generateContent`, {
+    for (const { model, body } of attempts) {
+      upstream = await fetch(`${API}/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         signal: ctrl.signal,
         body: JSON.stringify(body),
       })
-    let model = cachedModel ?? process.env.GEMINI_MODEL ?? DEFAULT_MODEL
-    for (const body of bodies) {
-      upstream = await generate(model, body)
-      if (upstream.status === 404) {
-        const picked = pickModel(await listModels(key, ctrl.signal))
-        if (picked && picked !== model) {
-          model = picked
-          upstream = await generate(model, body)
-        }
+      if (upstream.ok) {
+        cachedModel = model
+        break
       }
-      if (upstream.ok) cachedModel = model
-      if (upstream.status !== 400) break
+      if (upstream.status === 401 || upstream.status === 403) break // 키 문제는 재시도해도 같음
     }
     if (!upstream || !upstream.ok) return res.status(502).json({ error: 'upstream_error', status: upstream?.status ?? 0 })
     const data = (await upstream.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] }

@@ -1,12 +1,12 @@
 // 서비스 인터페이스: UI는 이 두 함수만 부른다.
-// 자유 입력은 /api/decode(Gemini) 먼저, 4초 타임아웃·실패 시 로컬 폴백.
+// 자유 입력은 /api/decode(Gemini) 먼저, 7초 타임아웃·실패 시 로컬 폴백.
 import { findExactDecoder, localDecode, localTranslate, norm } from './localEngine'
 import { TRANSLATE_ENTRIES } from '../data/chungcheong'
 import type { ApiRequest, DecodeResult, TranslateResult } from './types'
 
 // 기본은 켬: /api/decode 가 없는 곳(로컬 dev, 정적 호스팅)은 404 → 즉시 로컬 폴백. 끄려면 VITE_AI_ENABLED=false
 export const AI_ENABLED = import.meta.env.VITE_AI_ENABLED !== 'false'
-const TIMEOUT_MS = 4000
+const TIMEOUT_MS = 7000
 
 async function callApi<T>(body: ApiRequest): Promise<T | null> {
   if (!AI_ENABLED) return null

@@ -79,7 +79,7 @@ export default function DecoderTab() {
             <p className="mt-3 font-bold text-navy">왼쪽에서 들은 말을 넣거나 예시를 누르면<br />여기에 속마음이 떠유.</p>
           </div>
         )}
-        {loading && !result && <div className="mt-4 lg:mt-0 rounded-2xl bg-[#f5f7fb] p-4 text-muted">해독 중이유…</div>}
+        {loading && <div className="mt-4 lg:mt-0"><div className="mb-2 flex items-center gap-2 rounded-xl bg-[#fff4e5] px-3 py-2 text-[14px] font-bold text-[#b74610] lg:mt-0"><span className="size-3 animate-ping rounded-full bg-orange" />AI가 속마음 해독 중이유…</div></div>}
         {result && (
           <div key={result.n} className="anim-enter mt-4 lg:mt-0 rounded-2xl border border-[#ebe5d8] bg-[#f8f9fc] p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">

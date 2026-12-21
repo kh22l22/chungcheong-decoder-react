@@ -15,6 +15,7 @@ export default function TranslateTab() {
   const [text, setText] = useState('')
   const [result, setResult] = useState<{ input: string; r: TranslateResult; n: number } | null>(null)
   const [showAll, setShowAll] = useState(false)
+  const [loading, setLoading] = useState(false)
   const runId = useRef(0)
   const resultRef = useRef<HTMLDivElement>(null)
 
@@ -22,9 +23,11 @@ export default function TranslateTab() {
     const value = input.trim() || TRANSLATE_ENTRIES[0].standard
     setText(value)
     const n = ++runId.current
+    setLoading(true)
     const r = await translateText(value)
     if (n !== runId.current) return
     setResult({ input: value, r, n })
+    setLoading(false)
     requestAnimationFrame(() => resultRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
   }
 
@@ -51,7 +54,8 @@ export default function TranslateTab() {
       </div>
 
       <div ref={resultRef} aria-live="polite" className="lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-start">
-        {!result && (
+        {loading && <div className="mt-4 lg:mt-0"><div className="mb-2 flex items-center gap-2 rounded-xl bg-[#fff4e5] px-3 py-2 text-[14px] font-bold text-[#b74610] lg:mt-0"><span className="size-3 animate-ping rounded-full bg-orange" />AI가 충청도 말로 돌리는 중이유…</div></div>}
+        {!result && !loading && (
           <div className="hidden h-full min-h-[320px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#ebe5d8] bg-[#fffdf7] p-6 text-center text-muted lg:flex">
             <Mascot className="w-32" />
             <p className="mt-3 font-bold text-navy">왼쪽에서 직설적인 말을 넣으면<br />순한맛부터 매운맛까지 돌려 드려유.</p>
