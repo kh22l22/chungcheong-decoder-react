@@ -54,7 +54,7 @@ export default function QuizTab() {
     const pct = Math.round((score / total) * 1000) / 10
     const share = `충청도 속마음 해독기 | 눈치 레벨 ${pct}% · ${rank.name} | ${rank.line}`
     return (
-      <div className="anim-enter text-center">
+      <div className="anim-enter mx-auto max-w-[560px] text-center">
         <b className="text-[15px]">나의 눈치 레벨 · {score}/{total} 정답</b>
         <div className="anim-pop text-[56px] font-black text-orange">{pct}%</div>
         <h2 className="text-[24px] font-extrabold tracking-[-0.05em]">{rank.name}</h2>
@@ -74,7 +74,7 @@ export default function QuizTab() {
   const correct = pick === item.answerIndex
 
   return (
-    <div>
+    <div className="mx-auto max-w-[720px]">
       <div className="flex items-center justify-between gap-2">
         <b className="shrink-0"><span className="text-[#cc500e]">Q{String(q + 1).padStart(2, '0')}</span> <small className="text-muted">/ {String(total).padStart(2, '0')}</small></b>
         <div className="flex flex-1 gap-1 sm:mx-3">

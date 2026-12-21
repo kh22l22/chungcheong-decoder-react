@@ -3,7 +3,7 @@ import { Wand2 } from 'lucide-react'
 import { TRANSLATE_ENTRIES } from '../data/chungcheong'
 import { translateText } from '../services/decoder'
 import type { TranslateResult } from '../services/types'
-import { Chip, CopyButton, SourceBadge } from './ui'
+import { Chip, CopyButton, Mascot, SourceBadge } from './ui'
 
 const LEVELS = [
   { key: 'mild', icon: '🌱', label: '순한맛', desc: '부드럽게 전달해요.' },
@@ -31,7 +31,8 @@ export default function TranslateTab() {
   const visible = showAll ? TRANSLATE_ENTRIES : TRANSLATE_ENTRIES.slice(0, 12)
 
   return (
-    <div>
+    <div className="flex flex-col lg:grid lg:grid-cols-2 lg:grid-rows-[auto_1fr] lg:gap-x-8">
+      <div className="lg:col-start-1 lg:row-start-1">
       <h2 className="text-[20px] font-extrabold tracking-[-0.05em] sm:text-[22px]">어떤 말을 돌려 볼까유?</h2>
       <p className="mt-0.5 text-[14px] text-muted">직설적인 표준어를 넣으면 충청도식으로 3단계 돌려 드려유.</p>
       <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); run(text) }}>
@@ -47,10 +48,17 @@ export default function TranslateTab() {
           <Wand2 size={18} /> 바꿔보기
         </button>
       </form>
+      </div>
 
-      <div ref={resultRef} aria-live="polite">
+      <div ref={resultRef} aria-live="polite" className="lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-start">
+        {!result && (
+          <div className="hidden h-full min-h-[320px] flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#ebe5d8] bg-[#fffdf7] p-6 text-center text-muted lg:flex">
+            <Mascot className="w-32" />
+            <p className="mt-3 font-bold text-navy">왼쪽에서 직설적인 말을 넣으면<br />순한맛부터 매운맛까지 돌려 드려유.</p>
+          </div>
+        )}
         {result && (
-          <div key={result.n} className="anim-enter mt-4 space-y-2.5">
+          <div key={result.n} className="anim-enter mt-4 space-y-2.5 lg:mt-0">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[13px] text-muted">“{result.input}” · {result.r.nuance}</span>
               <SourceBadge source={result.r.source} />
@@ -69,6 +77,7 @@ export default function TranslateTab() {
         )}
       </div>
 
+      <div className="lg:col-start-1 lg:row-start-2">
       <div className="mt-4 text-[13px] font-bold text-muted">눌러서 바로 변환 · {TRANSLATE_ENTRIES.length}개</div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {visible.map((e) => (
@@ -79,6 +88,7 @@ export default function TranslateTab() {
         <button type="button" onClick={() => setShowAll((v) => !v)} className="px-2 py-1.5 text-[14px] font-bold text-orange underline-offset-2 hover:underline">
           {showAll ? '접기' : `+${TRANSLATE_ENTRIES.length - 12}개 더 보기`}
         </button>
+      </div>
       </div>
     </div>
   )

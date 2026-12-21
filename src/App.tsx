@@ -12,9 +12,13 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id']
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>('decoder')
+  // ?tab=quiz | translate 로 특정 탭 바로 열기(부스 QR·시연용)
+  const [tab, setTab] = useState<TabId>(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    return TABS.some((x) => x.id === t) ? (t as TabId) : 'decoder'
+  })
   return (
-    <main className="mx-auto max-w-[792px] px-3 pt-5 sm:px-4 sm:pt-8">
+    <main className="mx-auto max-w-[792px] px-3 pt-5 sm:px-5 sm:pt-8 lg:max-w-[1160px] lg:px-8">
       <header className="text-center">
         <div className="mb-1 inline-flex items-center gap-2 text-[11px] font-black tracking-[0.12em] text-muted">
           <span className="relative -rotate-6 rounded-[10px] bg-[#ff762e] px-1.5 font-mono text-[14px] leading-5 tracking-normal text-white">•••</span>
@@ -43,7 +47,7 @@ export default function App() {
         ))}
       </nav>
 
-      <section key={tab} className="anim-enter mt-3 rounded-[22px] border border-[#ebe5d8] bg-white p-4 shadow-[0_7px_0_#eddfc34d,0_12px_35px_#54330009] sm:mt-4 sm:rounded-[26px] sm:p-7">
+      <section key={tab} className="anim-enter mt-3 rounded-[22px] border border-[#ebe5d8] bg-white p-4 shadow-[0_7px_0_#eddfc34d,0_12px_35px_#54330009] sm:mt-4 sm:rounded-[26px] sm:p-7 lg:p-9">
         {tab === 'decoder' && <DecoderTab />}
         {tab === 'quiz' && <QuizTab />}
         {tab === 'translate' && <TranslateTab />}
