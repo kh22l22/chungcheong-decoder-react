@@ -2,15 +2,34 @@
 // 키는 process.env.GEMINI_API_KEY 에서만 읽는다. 프론트로 키·원문 오류를 내보내지 않는다.
 // 실패하면 4xx/5xx만 돌려주고, 프론트(src/services/decoder.ts)가 로컬 사전으로 폴백한다.
 
-type Req = { method?: string; body?: unknown }
+type Req = { method?: string; body?: unknown; query?: Record<string, string | string[] | undefined> }
 type Res = {
   status: (code: number) => Res
   json: (body: unknown) => void
   setHeader: (name: string, value: string) => void
 }
 
-const MODEL = 'gemini-2.5-flash'
-const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`
+const API = 'https://generativelanguage.googleapis.com/v1beta'
+// 모델 이름은 바뀌거나 퇴역한다. GEMINI_MODEL 환경변수 > 기본값 순으로 쓰고,
+// 404(모델 없음)이면 이 키로 쓸 수 있는 모델 목록을 조회해 flash 계열을 골라 다시 시도한다(인스턴스에 캐시).
+const DEFAULT_MODEL = 'gemini-flash-latest'
+let cachedModel: string | null = null
+
+async function listModels(key: string, signal?: AbortSignal): Promise<string[]> {
+  const r = await fetch(`${API}/models?pageSize=200`, { headers: { 'x-goog-api-key': key }, signal })
+  if (!r.ok) return []
+  const data = (await r.json()) as { models?: { name?: string; supportedGenerationMethods?: string[] }[] }
+  return (data.models ?? [])
+    .filter((m) => m.name && (m.supportedGenerationMethods ?? []).includes('generateContent'))
+    .map((m) => (m.name as string).replace(/^models\//, ''))
+}
+
+function pickModel(names: string[]): string | null {
+  const ok = names.filter((n) => !/(image|tts|audio|live|embedding|vision|learnlm|gemma|robotics|computer)/i.test(n))
+  const rank = (n: string) =>
+    (/flash/i.test(n) ? 0 : 10) + (/lite/i.test(n) ? 3 : 0) + (/latest/i.test(n) ? -1 : 0) + (/(preview|exp)/i.test(n) ? 2 : 0)
+  return [...ok].sort((a, b) => rank(a) - rank(b))[0] ?? null
+}
 const UPSTREAM_TIMEOUT_MS = 3500 // 프론트 타임아웃(4초)보다 짧게
 
 const PERSONA = `너는 대전 토박이 "눈치 통역사"다. 충청도식 돌려 말하기(완곡 화법)에 익숙하지 않은 외지인 연구자·대전 방문객을 돕는다.
@@ -74,6 +93,13 @@ function parseBody(body: unknown): { mode: 'decode' | 'translate'; text: string 
 
 export default async function handler(req: Req, res: Res) {
   res.setHeader('Cache-Control', 'no-store')
+  // 진단: GET /api/decode?models=1 → 이 키로 쓸 수 있는 모델 이름과 지금 고른 모델(키 값은 내보내지 않음)
+  if (req.method === 'GET' && req.query?.models === '1') {
+    const k = process.env.GEMINI_API_KEY
+    if (!k) return res.status(503).json({ error: 'ai_not_configured' })
+    const names = await listModels(k).catch(() => [])
+    return res.status(200).json({ picked: pickModel(names), current: cachedModel ?? process.env.GEMINI_MODEL ?? DEFAULT_MODEL, models: names })
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'method_not_allowed' })
 
   const input = parseBody(req.body)
@@ -106,13 +132,24 @@ export default async function handler(req: Req, res: Res) {
   ]
   try {
     let upstream: Response | null = null
-    for (const body of bodies) {
-      upstream = await fetch(ENDPOINT, {
+    const generate = (model: string, body: unknown) =>
+      fetch(`${API}/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         signal: ctrl.signal,
         body: JSON.stringify(body),
       })
+    let model = cachedModel ?? process.env.GEMINI_MODEL ?? DEFAULT_MODEL
+    for (const body of bodies) {
+      upstream = await generate(model, body)
+      if (upstream.status === 404) {
+        const picked = pickModel(await listModels(key, ctrl.signal))
+        if (picked && picked !== model) {
+          model = picked
+          upstream = await generate(model, body)
+        }
+      }
+      if (upstream.ok) cachedModel = model
       if (upstream.status !== 400) break
     }
     if (!upstream || !upstream.ok) return res.status(502).json({ error: 'upstream_error', status: upstream?.status ?? 0 })
