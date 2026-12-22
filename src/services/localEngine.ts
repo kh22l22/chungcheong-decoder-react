@@ -34,18 +34,47 @@ export function findExactDecoder(text: string) {
   return DECODER_ENTRIES.find((e) => norm(e.phrase) === key)
 }
 
+// 글자 두 개 단위 겹침 비율(0~1). 띄어쓰기·어미가 조금 달라도 같은 문장으로 본다.
+const bigrams = (s: string) => Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2))
+export function similarity(a: string, b: string) {
+  const A = bigrams(a), B = bigrams(b)
+  if (!A.length || !B.length) return 0
+  const left = new Map<string, number>()
+  A.forEach((x) => left.set(x, (left.get(x) ?? 0) + 1))
+  let common = 0
+  B.forEach((x) => { const n = left.get(x); if (n) { common++; left.set(x, n - 1) } })
+  return (2 * common) / (A.length + B.length)
+}
+// 2026-12-22 예시 입력으로 잰 값: 같은 뜻 변형 0.62~0.94, 다른 문장 0.20 이하
+export const SIMILAR_MIN = 0.6
+
+function bestBy<T>(key: string, list: T[], text: (t: T) => string) {
+  let best: T | undefined, score = 0
+  for (const t of list) { const s = similarity(key, norm(text(t))); if (s > score) { score = s; best = t } }
+  return score >= SIMILAR_MIN ? best : undefined
+}
+
+/** 사전에서 같은 문장이나 비슷한 문장을 찾는다. 없으면 undefined(그때만 AI를 부른다). */
+export function findSimilarDecoder(text: string): { entry: DecoderEntry; exact: boolean } | undefined {
+  const exact = findExactDecoder(text)
+  if (exact) return { entry: exact, exact: true }
+  const key = norm(text)
+  if (key.length < 3) return undefined
+  const contained = DECODER_ENTRIES.find((e) => { const p = norm(e.phrase); return p.includes(key) || key.includes(p) })
+  const entry = contained ?? bestBy(key, DECODER_ENTRIES, (e) => e.phrase)
+  return entry ? { entry, exact: false } : undefined
+}
+
+export function findSimilarTranslate(text: string) {
+  const key = norm(text)
+  return TRANSLATE_ENTRIES.find((r) => key === norm(r.standard)) ?? (key.length >= 3 ? bestBy(key, TRANSLATE_ENTRIES, (r) => r.standard) : undefined)
+}
+
 export function localDecode(text: string): DecodeResult {
   const key = norm(text)
-  const exact = findExactDecoder(text)
-  if (exact) return fromEntry(exact, `사전 일치 · ${exact.category}`, 'exact')
-
-  if (key.length >= 3) {
-    const similar = DECODER_ENTRIES.find((e) => {
-      const p = norm(e.phrase)
-      return p.includes(key) || key.includes(p)
-    })
-    if (similar) return fromEntry(similar, `비슷한 표현 “${similar.phrase}” 기준`, 'similar')
-  }
+  const found = findSimilarDecoder(text)
+  if (found?.exact) return fromEntry(found.entry, `사전 일치 · ${found.entry.category}`, 'exact')
+  if (found) return fromEntry(found.entry, `비슷한 표현 “${found.entry.phrase}” 기준`, 'similar')
 
   const end = key.slice(-1)
   const ending = ENDINGS[end]
@@ -70,7 +99,7 @@ export function localDecode(text: string): DecodeResult {
 
 export function localTranslate(text: string): TranslateResult {
   const key = norm(text)
-  const hit = TRANSLATE_ENTRIES.find((r) => key === norm(r.standard) || key.includes(norm(r.keyword)))
+  const hit = findSimilarTranslate(text) ?? TRANSLATE_ENTRIES.find((r) => key.includes(norm(r.keyword)))
   if (hit) return { mild: hit.mild, medium: hit.medium, spicy: hit.spicy, nuance: hit.nuance, matchedId: hit.id, source: 'local' }
 
   const y = text.trim().replace(/[.!?。~]+$/, '') || text.trim()
